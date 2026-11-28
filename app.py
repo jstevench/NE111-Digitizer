@@ -474,17 +474,22 @@ def calibrate_points(click, plot_panel):
     count = st.radio(
         "Calibration points", (3, 2), format_func=lambda n: f"{n} points",
         key="calibration_point_count", horizontal=True,
+        help="Use 2 points when the axes line up with the screen. Use 3 points for a tilted plot.",
     )
     x_column, y_column = st.columns(2)
     x_column.selectbox("X scale", AXIS_SCALES, key="x_scale")
     y_column.selectbox("Y scale", AXIS_SCALES, key="y_scale")
     if count == 3:
         st.caption(
-            "Click and save three grid intersections with known X and Y values. "
-            "From Point 1, pick Point 2 along X and Point 3 along Y. Use positive values on log axes."
+            "Start at a grid intersection you can read. For Point 2, follow the X direction "
+            "and keep the same Y value. For Point 3, start again at Point 1, follow the Y "
+            "direction and keep the same X value."
         )
     else:
-        st.caption("For a straight scan, click and save two grid intersections far apart diagonally.")
+        st.caption("Choose two known grid intersections far apart diagonally, such as the "
+                   "bottom left and top right. Both X and Y must change between the points.")
+    st.caption("Check each axis separately. Equally spaced ticks like 0, 5, 10 use Linear. "
+               "Equally spaced ticks like 1, 10, 100 use Log. Log values must be positive.")
 
     with plot_panel.container(key="calibration_points"):
         point_columns = st.columns(count, gap="small")
@@ -505,7 +510,6 @@ def calibrate_points(click, plot_panel):
             column.caption(f"Saved ({point[2]:g}, {point[3]:g})")
 
     default_x, default_y = DEFAULT_AXIS_LABELS
-    plot_panel.caption("Click a point, type X, press Tab for Y, then press Enter to save.")
     x_column, y_column = st.columns(2)
     x_column.text_input("X-axis label", key="x_axis_label", placeholder=default_x)
     y_column.text_input("Y-axis label", key="y_axis_label", placeholder=default_y)
@@ -538,7 +542,9 @@ with st.container(horizontal=True, horizontal_alignment="center"):
                 key=f"plot_upload_{project_revision}" if project_revision else None,
                 on_change=reset_plot,
             )
-            with st.expander("Project files"):
+            with st.expander("Save or open a project"):
+                st.caption("Download a JSON project to keep your image, calibration and datasets. "
+                           "To resume, choose the JSON file below and click Open project.")
                 project_download = st.empty()
                 with st.form("open_project", border=False):
                     st.file_uploader(
@@ -555,6 +561,10 @@ with st.container(horizontal=True, horizontal_alignment="center"):
             image_data = (uploaded_image.getvalue(), uploaded_image.name)
             image_id = uploaded_image.file_id
 
+        if image_data is None:
+            plot_panel.info("Start by uploading an image of your graph. You'll mark known grid "
+                            "intersections to set the axes, then click along a curve to collect "
+                            "its X and Y values. To continue earlier work, open a saved project.")
         if image_data is not None:
             image_bytes, image_name = image_data
             try:
@@ -612,6 +622,14 @@ with st.container(horizontal=True, horizontal_alignment="center"):
                     (key for key in CALIBRATION_KEYS[:point_count] if key not in st.session_state),
                     CALIBRATION_KEYS[(st.session_state.get("last_calibration_slot", -1) + 1) % point_count],
                 )
+                if not digitizing:
+                    if calibrated:
+                        st.success("Calibration ready. Select Digitize to start collecting points.")
+                    else:
+                        number = CALIBRATION_KEYS.index(calibration_target) + 1
+                        st.info(f"Point {number} of {point_count}: click a known grid intersection. "
+                                "Type its X value beside the cursor, press Tab, type Y, then press "
+                                "Enter to save. Esc cancels the entry.")
                 plot_event = magnified_plot(
                     data={
                         "src": image_source,
@@ -650,6 +668,7 @@ with st.container(horizontal=True, horizontal_alignment="center"):
                 )
                 if digitizing:
                     st.subheader("Datasets")
+                    st.caption("Use one dataset per curve. Select a dataset before clicking its points.")
                     st.session_state.setdefault("dataset_selector", active_dataset)
                     st.selectbox(
                         "Active dataset", list(datasets), key="dataset_selector", on_change=select_dataset
@@ -679,8 +698,6 @@ with st.container(horizontal=True, horizontal_alignment="center"):
                         calibrate_points(click, plot_panel)
                         if calibration_error:
                             st.warning(calibration_error)
-                        if not calibrated:
-                            st.caption("Save the calibration points to enable Digitize mode.")
 
             if save_digitized_click(click, mode, calibrated, datasets):
                 st.rerun()
@@ -717,7 +734,7 @@ with st.container(horizontal=True, horizontal_alignment="center"):
             if digitizing:
                 with plot_panel:
                     if move_index is None:
-                        st.caption("Click the plot to add a point to the active dataset.")
+                        st.text(f"Click along the curve to add points to {active_dataset}.")
                     else:
                         st.info(f"Click the new location for Point {move_index + 1} on the plot.")
                     legend = "".join(
@@ -745,7 +762,7 @@ with st.container(horizontal=True, horizontal_alignment="center"):
                             for number, (x, y) in enumerate(rows, start=1)
                         ])
                         st.download_button(
-                            "Download CSV",
+                            "Download active dataset (CSV)",
                             data=csv_text(chain((axis_labels,), rows)),
                             file_name=download_name(active_dataset, "csv"),
                             mime="text/csv",
@@ -753,7 +770,7 @@ with st.container(horizontal=True, horizontal_alignment="center"):
                         )
                     if any(dataset_snapshot.values()):
                         st.download_button(
-                            "Export all datasets",
+                            "Export all datasets (CSV)",
                             data=partial(all_datasets_csv, dataset_snapshot, axis_labels, convert),
                             file_name=download_name(f"{plot_name}-datasets", "csv"),
                             mime="text/csv",
